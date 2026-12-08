@@ -112,3 +112,11 @@ outputs/
 .vscode/
 .idea/
 __MACOSX/
+
+
+.bz2
+.tar
+.wav
+.jpg
+.jpeg
+.png
