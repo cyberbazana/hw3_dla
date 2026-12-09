@@ -52,6 +52,14 @@ class Generator(nn.Module):
             nn.Conv1d(hidden_dim // (2 ** len(kernels)), 1, kernel_size=7, padding=3),
             nn.Tanh(),
         )
+        self.apply(self.init_weights)
+
+    def init_weights(self, m, mean=0.0, std=0.01):
+        classname = m.__class__.__name__
+        if "Conv" in classname:
+            nn.init.normal_(m.weight.data, mean, std)
+            if m.bias is not None:
+                nn.init.zeros_(m.bias.data)
 
     def forward(self, x):
         # input [B, in_channels, T]

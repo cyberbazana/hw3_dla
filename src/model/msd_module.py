@@ -52,6 +52,14 @@ class MSDModule(nn.Module):
                 MSD_discriminator(is_first=False),
             ]
         )
+        self.apply(self.init_weights)
+
+    def init_weights(self, m, mean=0.0, std=0.01):
+        classname = m.__class__.__name__
+        if "Conv" in classname:
+            nn.init.normal_(m.weight.data, mean, std)
+            if m.bias is not None:
+                nn.init.zeros_(m.bias.data)
 
     def forward(self, predict, real):
         # input [B, 1, T], [B, 1, T]
