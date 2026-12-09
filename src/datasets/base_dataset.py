@@ -2,11 +2,10 @@ import logging
 import random
 
 import numpy as np
+import soundfile as sf
 import torch
 import torchaudio
 from torch.utils.data import Dataset
-
-from src.text_encoder import CTCTextEncoder
 
 logger = logging.getLogger(__name__)
 
@@ -23,11 +22,9 @@ class BaseDataset(Dataset):
     def __init__(
         self,
         index,
-        text_encoder=None,
-        target_sr=16000,
+        target_sr=22050,
         limit=None,
         max_audio_length=None,
-        max_text_length=None,
         shuffle_index=False,
         instance_transforms=None,
     ):
@@ -36,12 +33,10 @@ class BaseDataset(Dataset):
             index (list[dict]): list, containing dict for each element of
                 the dataset. The dict has required metadata information,
                 such as label and object path.
-            text_encoder (CTCTextEncoder): text encoder.
             target_sr (int): supported sample rate.
             limit (int | None): if not None, limit the total number of elements
                 in the dataset to 'limit' elements.
             max_audio_length (int): maximum allowed audio length.
-            max_test_length (int): maximum allowed text length.
             shuffle_index (bool): if True, shuffle the index. Uses python
                 random package with seed 42.
             instance_transforms (dict[Callable] | None): transforms that
@@ -49,19 +44,14 @@ class BaseDataset(Dataset):
                 tensor name.
         """
         self._assert_index_is_valid(index)
-
-        index = self._filter_records_from_dataset(
-            index, max_audio_length, max_text_length
-        )
         index = self._shuffle_and_limit_index(index, limit, shuffle_index)
         if not shuffle_index:
             index = self._sort_index(index)
 
         self._index: list[dict] = index
-
-        self.text_encoder = text_encoder
         self.target_sr = target_sr
         self.instance_transforms = instance_transforms
+        self.max_audio_length = max_audio_length
 
     def __getitem__(self, ind):
         """
@@ -79,41 +69,27 @@ class BaseDataset(Dataset):
                 (a single dataset element).
         """
         data_dict = self._index[ind]
-        audio_path = data_dict["path"]
+        audio_path = data_dict["audio_path"]
         audio = self.load_audio(audio_path)
-        text = data_dict["text"]
-        text_encoded = self.text_encoder.encode(text)
-
+        audio = self.cut_audio(audio)
         spectrogram = self.get_spectrogram(audio)
-
         instance_data = {
             "audio": audio,
-            "spectrogram": spectrogram,
-            "text": text,
-            "text_encoded": text_encoded,
             "audio_path": audio_path,
+            "text": data_dict["text"],
+            "spectrogram": spectrogram,
         }
-
-        # TODO think of how to apply wave augs before calculating spectrogram
-        # Note: you may want to preserve both audio in time domain and
-        # in time-frequency domain for logging
         instance_data = self.preprocess_data(instance_data)
-
         return instance_data
 
-    def __len__(self):
-        """
-        Get length of the dataset (length of the index).
-        """
-        return len(self._index)
-
-    def load_audio(self, path):
-        audio_tensor, sr = torchaudio.load(path)
-        audio_tensor = audio_tensor[0:1, :]  # remove all channels but the first
-        target_sr = self.target_sr
-        if sr != target_sr:
-            audio_tensor = torchaudio.functional.resample(audio_tensor, sr, target_sr)
-        return audio_tensor
+    def cut_audio(self, audio):
+        if self.max_audio_length is None:
+            return audio
+        target_len = int(self.max_audio_length * 87 * 256)
+        if audio.shape[1] <= target_len:
+            return audio
+        st = random.randint(0, audio.shape[1] - target_len)
+        return audio[:, st : st + target_len]
 
     def get_spectrogram(self, audio):
         """
@@ -126,6 +102,23 @@ class BaseDataset(Dataset):
             spectrogram (Tensor): spectrogram for the audio.
         """
         return self.instance_transforms["get_spectrogram"](audio)
+
+    def __len__(self):
+        """
+        Get length of the dataset (length of the index).
+        """
+        return len(self._index)
+
+    def load_audio(self, path):
+        audio, sr = sf.read(path, dtype="float32", always_2d=True)
+        audio_tensor = torch.from_numpy(audio[:, 0]).unsqueeze(0)
+
+        if sr != self.target_sr:
+            audio_tensor = torchaudio.functional.resample(
+                audio_tensor, sr, self.target_sr
+            )
+
+        return audio_tensor
 
     def preprocess_data(self, instance_data):
         """
@@ -154,7 +147,6 @@ class BaseDataset(Dataset):
     def _filter_records_from_dataset(
         index: list,
         max_audio_length,
-        max_text_length,
     ) -> list:
         """
         Filter some of the elements from the dataset depending on
@@ -165,7 +157,6 @@ class BaseDataset(Dataset):
                 the dataset. The dict has required metadata information,
                 such as label and object path.
             max_audio_length (int): maximum allowed audio length.
-            max_test_length (int): maximum allowed text length.
         Returns:
             index (list[dict]): list, containing dict for each element of
                 the dataset that satisfied the condition. The dict has
@@ -178,35 +169,20 @@ class BaseDataset(Dataset):
             )
             _total = exceeds_audio_length.sum()
             logger.info(
-                f"{_total} ({_total / initial_size:.1%}) records are longer then "
+                f"{_total} ({_total / initial_size: .1%}) records are longer then "
                 f"{max_audio_length} seconds. Excluding them."
             )
         else:
             exceeds_audio_length = False
 
         initial_size = len(index)
-        if max_text_length is not None:
-            exceeds_text_length = (
-                np.array(
-                    [len(CTCTextEncoder.normalize_text(el["text"])) for el in index]
-                )
-                >= max_text_length
-            )
-            _total = exceeds_text_length.sum()
-            logger.info(
-                f"{_total} ({_total / initial_size:.1%}) records are longer then "
-                f"{max_text_length} characters. Excluding them."
-            )
-        else:
-            exceeds_text_length = False
-
-        records_to_filter = exceeds_text_length | exceeds_audio_length
+        records_to_filter = exceeds_audio_length
 
         if records_to_filter is not False and records_to_filter.any():
             _total = records_to_filter.sum()
             index = [el for el, exclude in zip(index, records_to_filter) if not exclude]
             logger.info(
-                f"Filtered {_total} ({_total / initial_size:.1%}) records  from dataset"
+                f"Filtered {_total} ({_total / initial_size: .1%}) records from dataset"
             )
 
         return index
@@ -223,12 +199,9 @@ class BaseDataset(Dataset):
                 such as label and object path.
         """
         for entry in index:
-            assert "path" in entry, (
-                "Each dataset item should include field 'path'" " - path to audio file."
-            )
-            assert "text" in entry, (
-                "Each dataset item should include field 'text'"
-                " - object ground-truth transcription."
+            assert "audio_path" in entry, (
+                "Each dataset item should include field 'audio_path'"
+                " - path to audio file."
             )
             assert "audio_len" in entry, (
                 "Each dataset item should include field 'audio_len'"
