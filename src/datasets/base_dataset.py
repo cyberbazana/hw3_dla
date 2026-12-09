@@ -71,6 +71,7 @@ class BaseDataset(Dataset):
         data_dict = self._index[ind]
         audio_path = data_dict["audio_path"]
         audio = self.load_audio(audio_path)
+        audio_length = audio.shape[-1]
         audio = self.cut_audio(audio)
         spectrogram = self.get_spectrogram(audio)
         instance_data = {
@@ -78,6 +79,7 @@ class BaseDataset(Dataset):
             "audio_path": audio_path,
             "text": data_dict["text"],
             "spectrogram": spectrogram,
+            "audio_length": audio_length,
         }
         instance_data = self.preprocess_data(instance_data)
         return instance_data

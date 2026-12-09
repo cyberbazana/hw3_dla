@@ -1,6 +1,6 @@
 from pathlib import Path
 
-import pandas as pd
+import torch
 
 from src.logger.utils import plot_spectrogram
 from src.metrics.tracker import MetricTracker
@@ -12,6 +12,11 @@ class Trainer(BaseTrainer):
     """
     Trainer class. Defines the logic of batch logging and processing.
     """
+
+    def __init__(self, *args, mel, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.mel = mel.to(self.device)
+        self.discriminators = (self.model.msd_module, self.model.mpd_module)
 
     def process_batch(self, batch, metrics: MetricTracker):
         """
@@ -38,21 +43,79 @@ class Trainer(BaseTrainer):
         metric_funcs = self.metrics["inference"]
         if self.is_train:
             metric_funcs = self.metrics["train"]
-            self.optimizer.zero_grad()
+            for optimizer in self.optimizer.values():
+                optimizer.zero_grad()
+        real = batch["audio"]
+        with torch.autocast(
+            device_type=torch.device(self.device).type,
+            dtype=torch.float16,
+            enabled=self.amp,
+        ):
+            preds = self.model(batch["spectrogram"])
+            outputs = self.model.discriminate(preds.detach(), real)
 
-        outputs = self.model(**batch)
-        batch.update(outputs)
-
-        all_losses = self.criterion(**batch)
-        batch.update(all_losses)
+        loss_discriminator = self.criterion["discriminator"](
+            outputs["msd_real"],
+            outputs["msd_pred"],
+            outputs["mpd_real"],
+            outputs["mpd_pred"],
+        )
 
         if self.is_train:
-            batch["loss"].backward()  # sum of all losses is always called loss
-            self._clip_grad_norm()
-            self.optimizer.step()
-            if self.lr_scheduler is not None:
-                self.lr_scheduler.step()
+            grad_discriminator = self._optimizer_step(
+                "discriminator_optimizer", loss_discriminator
+            )
+            self.optimizer["discriminator_optimizer"].zero_grad()
+            del outputs
+            for discriminator in self.discriminators:
+                discriminator.requires_grad_(False).eval()
+            with torch.autocast(
+                device_type=torch.device(self.device).type,
+                dtype=torch.float16,
+                enabled=self.amp,
+            ):
+                outputs = self.model.discriminate(preds, real)
+            mel_pred = self.mel.get_cut_mel(preds)
+            loss_generator, adv_loss, mel_loss, fm_loss = self.criterion["generator"](
+                mel_pred,
+                batch["spectrogram"].float(),
+                outputs["msd_pred"],
+                outputs["msd_real"],
+                outputs["mpd_pred"],
+                outputs["mpd_real"],
+                outputs["msd_features_pred"],
+                outputs["msd_features_real"],
+                outputs["mpd_features_pred"],
+                outputs["mpd_features_real"],
+            )
+            grad_generator = self._optimizer_step("generator_optimizer", loss_generator)
+            for discriminator in self.discriminators:
+                discriminator.requires_grad_(True).train()
+            metrics.update("grad_norm_generator", grad_generator)
+            metrics.update("grad_norm_discriminator", grad_discriminator)
+        else:
+            mel_pred = self.mel.get_cut_mel(preds)
+            loss_generator, adv_loss, mel_loss, fm_loss = self.criterion["generator"](
+                mel_pred,
+                batch["spectrogram"].float(),
+                outputs["msd_pred"],
+                outputs["msd_real"],
+                outputs["mpd_pred"],
+                outputs["mpd_real"],
+                outputs["msd_features_pred"],
+                outputs["msd_features_real"],
+                outputs["mpd_features_pred"],
+                outputs["mpd_features_real"],
+            )
 
+        batch.update(
+            preds=preds.detach().float(),
+            loss_generator=loss_generator.detach().float(),
+            adv_loss=adv_loss.detach().float(),
+            mel_loss=mel_loss.detach().float(),
+            fm_loss=fm_loss.detach().float(),
+            loss_discriminator=loss_discriminator.detach().float(),
+        )
         # update metrics for each loss (in case of multiple losses)
         for loss_name in self.config.writer.loss_names:
             metrics.update(loss_name, batch[loss_name].item())
@@ -90,34 +153,18 @@ class Trainer(BaseTrainer):
         self.writer.add_image("spectrogram", image)
 
     def log_predictions(
-        self, text, log_probs, log_probs_length, audio_path, examples_to_log=10, **batch
+        self, audio, audio_pred, audio_length, audio_path, examples_to_log=1, **batch
     ):
-        # TODO add beam search
-        # Note: by improving text encoder and metrics design
-        # this logging can also be improved significantly
-
-        argmax_inds = log_probs.cpu().argmax(-1).numpy()
-        argmax_inds = [
-            inds[: int(ind_len)]
-            for inds, ind_len in zip(argmax_inds, log_probs_length.numpy())
-        ]
-        argmax_texts_raw = [self.text_encoder.decode(inds) for inds in argmax_inds]
-        argmax_texts = [self.text_encoder.ctc_decode(inds) for inds in argmax_inds]
-        tuples = list(zip(argmax_texts, text, argmax_texts_raw, audio_path))
-
-        rows = {}
-        for pred, target, raw_pred, audio_path in tuples[:examples_to_log]:
-            target = self.text_encoder.normalize_text(target)
-            wer = calc_wer(target, pred) * 100
-            cer = calc_cer(target, pred) * 100
-
-            rows[Path(audio_path).name] = {
-                "target": target,
-                "raw prediction": raw_pred,
-                "predictions": pred,
-                "wer": wer,
-                "cer": cer,
-            }
-        self.writer.add_table(
-            "predictions", pd.DataFrame.from_dict(rows, orient="index")
-        )
+        for i in range(min(len(audio), examples_to_log)):
+            name = Path(audio_path[i]).stem
+            length = int(audio_length[i])
+            self.writer.add_audio(
+                f"{name}/real", audio[i, :, :length], self.mel.config.sr
+            )
+            self.writer.add_audio(
+                f"{name}/generated", audio_pred[i, :, :length], self.mel.config.sr
+            )
+            spectrogram = self.mel.get_cut_mel(audio_pred[i]).squeeze(0).detach().cpu()
+            self.writer.add_image(
+                f"{name}/generated_mel", plot_spectrogram(spectrogram)
+            )

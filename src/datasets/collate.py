@@ -22,4 +22,7 @@ def collate_fn(dataset_items: list[dict]):
         ),
         "text": [item.get("text", "") for item in dataset_items],
         "audio_path": [item["audio_path"] for item in dataset_items],
+        "spectrogram_length": torch.tensor(
+            [item["spectrogram"].shape[-1] for item in dataset_items], dtype=torch.long
+        ),
     }

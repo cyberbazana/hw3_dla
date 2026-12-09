@@ -1,1 +1,1 @@
-from src.datasets.LJSpeech import CustomDirAudioDataset
+from src.datasets.LJSpeech import LJSpeech

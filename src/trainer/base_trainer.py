@@ -22,7 +22,6 @@ class BaseTrainer:
         metrics,
         optimizer,
         lr_scheduler,
-        text_encoder,
         config,
         device,
         dataloaders,
@@ -42,7 +41,6 @@ class BaseTrainer:
             optimizer (Optimizer): optimizer for the model.
             lr_scheduler (LRScheduler): learning rate scheduler for the
                 optimizer.
-            text_encoder (CTCTextEncoder): text encoder.
             config (DictConfig): experiment config containing training config.
             device (str): device for tensors and model.
             dataloaders (dict[DataLoader]): dataloaders for different
@@ -72,8 +70,12 @@ class BaseTrainer:
         self.criterion = criterion
         self.optimizer = optimizer
         self.lr_scheduler = lr_scheduler
-        self.text_encoder = text_encoder
         self.batch_transforms = batch_transforms
+
+        self.amp = config.trainer.get("amp", True)
+        self.scalers = {
+            key: torch.amp.GradScaler("cuda", enabled=self.amp) for key in optimizer
+        }
 
         # define dataloaders
         self.train_dataloader = dataloaders["train"]
@@ -122,7 +124,8 @@ class BaseTrainer:
         self.metrics = metrics
         self.train_metrics = MetricTracker(
             *self.config.writer.loss_names,
-            "grad_norm",
+            "grad_norm_generator",
+            "grad_norm_discriminator",
             *[m.name for m in self.metrics["train"]],
             writer=self.writer,
         )
@@ -175,7 +178,7 @@ class BaseTrainer:
 
             # print logged information to the screen
             for key, value in logs.items():
-                self.logger.info(f"    {key:15s}: {value}")
+                self.logger.info(f"    {key: 15s}: {value}")
 
             # evaluate model performance according to configured metric,
             # save best checkpoint as model_best
@@ -227,8 +230,11 @@ class BaseTrainer:
             if batch_idx % self.log_step == 0:
                 self.writer.set_step((epoch - 1) * self.epoch_len + batch_idx)
                 self.logger.debug(
-                    "Train Epoch: {} {} Loss: {:.6f}".format(
-                        epoch, self._progress(batch_idx), batch["loss"].item()
+                    "Train Epoch: {} {} Loss Generator: {:.6f} Loss Discriminator: {:.6f}".format(
+                        epoch,
+                        self._progress(batch_idx),
+                        batch["loss_generator"].item(),
+                        batch["loss_discriminator"].item(),
                     )
                 )
                 self.writer.add_scalar(
@@ -266,22 +272,20 @@ class BaseTrainer:
         self.is_train = False
         self.model.eval()
         self.evaluation_metrics.reset()
+        num_logged = 0
         with torch.no_grad():
-            for batch_idx, batch in tqdm(
-                enumerate(dataloader),
-                desc=part,
-                total=len(dataloader),
-            ):
-                batch = self.process_batch(
-                    batch,
-                    metrics=self.evaluation_metrics,
-                )
-            self.writer.set_step(epoch * self.epoch_len, part)
-            self._log_scalars(self.evaluation_metrics)
-            self._log_batch(
-                batch_idx, batch, part
-            )  # log only the last batch during inference
-
+            for idx, batch in enumerate(tqdm(dataloader, desc=part)):
+                for i, frames in enumerate(batch["spectrogram_length"].tolist()):
+                    item = {key: value[i : i + 1] for key, value in batch.items()}
+                    hop = self.mel.config.hop_length
+                    item["audio"] = item["audio"][..., : frames * hop]
+                    item["spectrogram"] = item["spectrogram"][..., :frames]
+                    item = self.process_batch(item, self.evaluation_metrics)
+                    if num_logged < 3:
+                        self._log_batch(num_logged, item, part)
+                        num_logged += 1
+        self.writer.set_step(epoch * self.epoch_len, part)
+        self._log_scalars(self.evaluation_metrics)
         return self.evaluation_metrics.result()
 
     def _monitor_performance(self, logs, not_improved_count):
@@ -386,6 +390,19 @@ class BaseTrainer:
                 self.model.parameters(), self.config["trainer"]["max_grad_norm"]
             )
 
+    def _optimizer_step(self, key, loss):
+        optimizer = self.optimizer[key]
+        scaler = self.scalers[key]
+        scaler.scale(loss).backward()
+        scaler.unscale_(optimizer)
+        parameters = [p for group in optimizer.param_groups for p in group["params"]]
+        norm = torch.nn.utils.clip_grad_norm_(
+            parameters, self.config["trainer"]["max_grad_norm"]
+        ).item()
+        scaler.step(optimizer)
+        scaler.update()
+        return norm
+
     @torch.no_grad()
     def _get_grad_norm(self, norm_type=2):
         """
@@ -470,8 +487,11 @@ class BaseTrainer:
             "arch": arch,
             "epoch": epoch,
             "state_dict": self.model.state_dict(),
-            "optimizer": self.optimizer.state_dict(),
-            "lr_scheduler": self.lr_scheduler.state_dict(),
+            "optimizer": {k: v.state_dict() for k, v in self.optimizer.items()},
+            "lr_scheduler": {
+                k: v.state_dict() for k, v in self.lr_scheduler.items() if v is not None
+            },
+            "scalers": {k: v.state_dict() for k, v in self.scalers.items()},
             "monitor_best": self.mnt_best,
             "config": self.config,
         }
@@ -514,19 +534,15 @@ class BaseTrainer:
             )
         self.model.load_state_dict(checkpoint["state_dict"])
 
-        # load optimizer state from checkpoint only when optimizer type is not changed.
-        if (
-            checkpoint["config"]["optimizer"] != self.config["optimizer"]
-            or checkpoint["config"]["lr_scheduler"] != self.config["lr_scheduler"]
-        ):
-            self.logger.warning(
-                "Warning: Optimizer or lr_scheduler given in the config file is different "
-                "from that of the checkpoint. Optimizer and scheduler parameters "
-                "are not resumed."
-            )
-        else:
-            self.optimizer.load_state_dict(checkpoint["optimizer"])
-            self.lr_scheduler.load_state_dict(checkpoint["lr_scheduler"])
+        for key, optimizer in self.optimizer.items():
+            optimizer.load_state_dict(checkpoint["optimizer"][key])
+        for key, scheduler in self.lr_scheduler.items():
+            if scheduler is not None:
+                scheduler.load_state_dict(checkpoint["lr_scheduler"][key])
+        for key, scaler in self.scalers.items():
+            state = checkpoint.get("scalers", {}).get(key)
+            if scaler.is_enabled() and state:
+                scaler.load_state_dict(state)
 
         self.logger.info(
             f"Checkpoint loaded. Resume training from epoch {self.start_epoch}"

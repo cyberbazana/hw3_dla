@@ -8,6 +8,7 @@ import subprocess
 
 import numpy as np
 import torch
+from hydra.utils import instantiate
 from omegaconf import OmegaConf
 
 from src.logger.logger import setup_logging
@@ -160,3 +161,41 @@ def setup_saving_and_logging(config):
     logger.setLevel(logging.DEBUG)
 
     return logger
+
+
+def get_losses(config, device):
+    losses = instantiate(config.loss)
+    for loss in losses:
+        losses[loss] = losses[loss].to(device)
+    return losses
+
+
+def get_optimizers(config, model):
+    generator_trainable_params = filter(
+        lambda p: p.requires_grad, model.generator.parameters()
+    )
+    discriminator_trainable_params = filter(
+        lambda p: p.requires_grad,
+        list(model.msd_module.parameters()) + list(model.mpd_module.parameters()),
+    )
+    return {
+        "generator_optimizer": instantiate(
+            config.optimizer.g_optimizer, params=generator_trainable_params
+        ),
+        "discriminator_optimizer": instantiate(
+            config.optimizer.d_optimizer, params=discriminator_trainable_params
+        ),
+    }
+
+
+def get_lr_schedulers(config, optimizers):
+    return {
+        "generator_lr_scheduler": instantiate(
+            config.lr_scheduler.g_lr_scheduler,
+            optimizer=optimizers["generator_optimizer"],
+        ),
+        "discriminator_lr_scheduler": instantiate(
+            config.lr_scheduler.d_lr_scheduler,
+            optimizer=optimizers["discriminator_optimizer"],
+        ),
+    }

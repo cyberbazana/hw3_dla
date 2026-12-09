@@ -60,3 +60,8 @@ class MelSpectrogram(nn.Module):
         mel = self.mel_spectrogram(audio).clamp_(min=1e-5).log_()
 
         return mel
+
+    def get_cut_mel(self, audio):
+        audio = audio.squeeze(1)
+        mel = self.forward(audio)
+        return mel[..., : audio.shape[-1] // self.config.hop_length]
