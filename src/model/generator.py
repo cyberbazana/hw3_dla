@@ -57,9 +57,13 @@ class Generator(nn.Module):
     def init_weights(self, m, mean=0.0, std=0.01):
         classname = m.__class__.__name__
         if "Conv" in classname:
-            nn.init.normal_(m.weight.data, mean, std)
-            if m.bias is not None:
-                nn.init.zeros_(m.bias.data)
+            with torch.no_grad():
+                if nn.utils.parametrize.is_parametrized(m, "weight"):
+                    m.weight = torch.empty_like(m.weight).normal_(mean, std)
+                else:
+                    nn.init.normal_(m.weight.data, mean, std)
+                if m.bias is not None:
+                    nn.init.zeros_(m.bias.data)
 
     def forward(self, x):
         # input [B, in_channels, T]

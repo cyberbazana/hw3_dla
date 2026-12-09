@@ -12,6 +12,16 @@ class HiFiGAN(nn.Module):
     def forward(self, spectrogram):
         return self.generator(spectrogram)
 
+    def discriminate(self, predict, real):
+        outputs = {}
+        for name, discriminator in (("msd", self.msd_module), ("mpd", self.mpd_module)):
+            values = discriminator(predict, real)
+            for key, value in zip(
+                ("pred", "features_pred", "real", "features_real"), values
+            ):
+                outputs[f"{name}_{key}"] = value
+        return outputs
+
     def __str__(self):
         """
         Model prints with the number of parameters.
