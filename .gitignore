@@ -120,4 +120,4 @@ __MACOSX/
 .jpg
 .jpeg
 .png
-/dataset
+dataset/
