@@ -42,7 +42,7 @@ def plot_images(imgs, config):
     return image
 
 
-def plot_spectrogram(spectrogram, name=None):
+def plot_spectrogram(spectrogram, name=None, vmin=None, vmax=None):
     """
     Plot spectrogram
 
@@ -53,14 +53,15 @@ def plot_spectrogram(spectrogram, name=None):
         image (Image): image of the spectrogram
     """
     plt.figure(figsize=(20, 5))
-    plt.pcolormesh(spectrogram)
+    plt.pcolormesh(spectrogram, vmin=vmin, vmax=vmax)
     plt.title(name)
     buf = io.BytesIO()
     plt.savefig(buf, format="png")
     buf.seek(0)
 
     # convert buffer to Tensor
-    image = ToTensor()(PIL.Image.open(buf))
+    image = ToTensor()(PIL.Image.open(buf).convert("RGB"))
+    buf.close()
 
     plt.close()
 

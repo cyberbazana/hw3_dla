@@ -2,7 +2,7 @@ from datetime import datetime
 
 import numpy as np
 import pandas as pd
-
+from torchvision.transforms import ToPILImage
 
 class WandBWriter:
     """
@@ -99,7 +99,7 @@ class WandBWriter:
         Returns:
             object_name (str): updated object name.
         """
-        return f"{object_name}_{self.mode}"
+        return f"{self.mode}/{object_name}"
 
     def add_checkpoint(self, checkpoint_path, save_dir):
         """
@@ -153,9 +153,10 @@ class WandBWriter:
             image (Path | ndarray | Image): image in the WandB-friendly
                 format.
         """
+        pil_image = ToPILImage()(image.detach().cpu().float().clamp(0, 1)).convert("RGB")
         self.wandb.log(
-            {self._object_name(image_name): self.wandb.Image(image)}, step=self.step
-        )
+            {self._object_name(image_name): self.wandb.Image(pil_image)}, step=self.step
+         )
 
     def add_audio(self, audio_name, audio, sample_rate=None):
         """
