@@ -9,7 +9,7 @@ from src.datasets.base_dataset import BaseDataset
 
 
 class LJSpeech(BaseDataset):
-    def __init__(self, data_dir, part="train", val_size=300, *args, **kwargs):
+    def __init__(self, data_dir, part="train", val_size=16, *args, **kwargs):
         self._data_dir = Path(data_dir)
         self.part = part
         self.val_size = val_size

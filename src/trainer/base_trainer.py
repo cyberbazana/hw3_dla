@@ -130,7 +130,7 @@ class BaseTrainer:
             writer=self.writer,
         )
         self.evaluation_metrics = MetricTracker(
-            *self.config.writer.loss_names,
+            "mel_loss",
             *[m.name for m in self.metrics["inference"]],
             writer=self.writer,
         )
@@ -178,7 +178,7 @@ class BaseTrainer:
 
             # print logged information to the screen
             for key, value in logs.items():
-                self.logger.info(f"    {key: 15s}: {value}")
+                self.logger.info(f"    {key:15s}: {value}")
 
             # evaluate model performance according to configured metric,
             # save best checkpoint as model_best
@@ -224,8 +224,6 @@ class BaseTrainer:
                 else:
                     raise e
 
-            self.train_metrics.update("grad_norm", self._get_grad_norm())
-
             # log current results
             if batch_idx % self.log_step == 0:
                 self.writer.set_step((epoch - 1) * self.epoch_len + batch_idx)
@@ -237,9 +235,8 @@ class BaseTrainer:
                         batch["loss_discriminator"].item(),
                     )
                 )
-                self.writer.add_scalar(
-                    "learning rate", self.lr_scheduler.get_last_lr()[0]
-                )
+                for name, scheduler in self.lr_scheduler.items():
+                    self.writer.add_scalar(name, scheduler.get_last_lr()[0])
                 self._log_scalars(self.train_metrics)
                 self._log_batch(batch_idx, batch)
                 # we don't want to reset train metrics at the start of every epoch
@@ -255,6 +252,10 @@ class BaseTrainer:
         for part, dataloader in self.evaluation_dataloaders.items():
             val_logs = self._evaluation_epoch(epoch, part, dataloader)
             logs.update(**{f"{part}_{name}": value for name, value in val_logs.items()})
+
+        for scheduler in self.lr_scheduler.values():
+            if scheduler is not None:
+                scheduler.step()
 
         return logs
 
@@ -273,18 +274,17 @@ class BaseTrainer:
         self.model.eval()
         self.evaluation_metrics.reset()
         num_logged = 0
+        self.writer.set_step(epoch * self.epoch_len, part)
         with torch.no_grad():
             for idx, batch in enumerate(tqdm(dataloader, desc=part)):
-                for i, frames in enumerate(batch["spectrogram_length"].tolist()):
-                    item = {key: value[i : i + 1] for key, value in batch.items()}
-                    hop = self.mel.config.hop_length
-                    item["audio"] = item["audio"][..., : frames * hop]
-                    item["spectrogram"] = item["spectrogram"][..., :frames]
-                    item = self.process_batch(item, self.evaluation_metrics)
-                    if num_logged < 3:
-                        self._log_batch(num_logged, item, part)
-                        num_logged += 1
-        self.writer.set_step(epoch * self.epoch_len, part)
+                batch = self.process_batch(batch, self.evaluation_metrics)
+                if num_logged < self.cfg_trainer.get("val_examples_to_log", 3):
+                    n = min(
+                        len(batch["audio"]),
+                        self.cfg_trainer.get("val_examples_to_log", 3) - num_logged,
+                    )
+                    self._log_batch(num_logged, batch, part, examples_to_log=n)
+                    num_logged += n
         self._log_scalars(self.evaluation_metrics)
         return self.evaluation_metrics.result()
 
@@ -443,7 +443,7 @@ class BaseTrainer:
         return base.format(current, total, 100.0 * current / total)
 
     @abstractmethod
-    def _log_batch(self, batch_idx, batch, mode="train"):
+    def _log_batch(self, batch_idx, batch, mode="train", examples_to_log=1):
         """
         Abstract method. Should be defined in the nested Trainer Class.
 

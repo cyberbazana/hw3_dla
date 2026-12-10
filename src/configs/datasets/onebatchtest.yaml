@@ -12,7 +12,7 @@ train:
 val:
   _target_: src.datasets.LJSpeech
   data_dir: "dataset/LJSpeech-1.1"
-  part: "train"
+  part: "val"
   val_size: 300
   target_sr: 22050
   max_audio_length: 1

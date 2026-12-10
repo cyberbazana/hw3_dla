@@ -71,8 +71,8 @@ class BaseDataset(Dataset):
         data_dict = self._index[ind]
         audio_path = data_dict["audio_path"]
         audio = self.load_audio(audio_path)
-        audio_length = audio.shape[-1]
         audio = self.cut_audio(audio)
+        audio_length = audio.shape[-1]
         spectrogram = self.get_spectrogram(audio)
         instance_data = {
             "audio": audio,
@@ -86,12 +86,13 @@ class BaseDataset(Dataset):
 
     def cut_audio(self, audio):
         if self.max_audio_length is None:
-            return audio
+            return audio[:, : audio.shape[-1] // 256 * 256]
         target_len = int(self.max_audio_length * 87 * 256)
         if audio.shape[1] <= target_len:
-            return audio
+            return audio[:, : audio.shape[-1] // 256 * 256]
         st = random.randint(0, audio.shape[1] - target_len)
-        return audio[:, st : st + target_len]
+        audio = audio[:, st : st + target_len]
+        return audio[:, : audio.shape[-1] // 256 * 256]
 
     def get_spectrogram(self, audio):
         """
@@ -103,7 +104,7 @@ class BaseDataset(Dataset):
         Returns:
             spectrogram (Tensor): spectrogram for the audio.
         """
-        return self.instance_transforms["get_spectrogram"](audio)
+        return self.instance_transforms["get_spectrogram"].get_cut_mel(audio)
 
     def __len__(self):
         """

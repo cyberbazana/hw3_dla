@@ -29,12 +29,8 @@ class GeneratorLoss(nn.Module):
         mpd_features_real,
     ):
         adv_loss = self.adv_loss(
-            spectrogram_fake,
-            spectrogram_real,
             msd_pred_fake,
-            msd_pred_real,
             mpd_pred_fake,
-            mpd_pred_real,
         )
         mel_loss = self.mel_loss(spectrogram_fake, spectrogram_real)
         fm_loss = self.fm_loss(

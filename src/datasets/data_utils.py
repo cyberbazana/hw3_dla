@@ -75,12 +75,20 @@ def get_dataloaders(config, device):
             f"be larger than the dataset length ({len(dataset)})"
         )
 
+        is_train = dataset_partition == "train"
+        num_workers = config.dataloader.num_workers if is_train else 0
+
         partition_dataloader = instantiate(
             config.dataloader,
+            batch_size=config.dataloader.batch_size if is_train else 1,
+            num_workers=num_workers,
+            pin_memory=config.dataloader.pin_memory if is_train else False,
+            persistent_workers=num_workers > 0,
+            prefetch_factor=2 if num_workers > 0 else None,
             dataset=dataset,
             collate_fn=collate_fn,
-            drop_last=(dataset_partition == "train"),
-            shuffle=(dataset_partition == "train"),
+            drop_last=is_train,
+            shuffle=is_train,
             worker_init_fn=set_worker_seed,
         )
         dataloaders[dataset_partition] = partition_dataloader

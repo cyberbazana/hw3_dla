@@ -6,31 +6,33 @@ defaults:
   - dataloader: example
   - transforms: example_only_instance
   - _self_
-g_optimizer:
-  _target_: torch.optim.AdamW
-  lr: 3e-4
-  betas: [0.8, 0.99]
-d_optimizer:
-  _target_: torch.optim.AdamW
-  lr: 3e-4
-  betas: [0.8, 0.99]
-g_lr_scheduler:
-  _target_: torch.optim.lr_scheduler.ExponentialLR
-  gamma: 0.999
-d_lr_scheduler:
-  _target_: torch.optim.lr_scheduler.ExponentialLR
-  gamma: 0.999
+
+optimizer:
+  g_optimizer:
+    _target_: torch.optim.AdamW
+    lr: 3e-4
+    betas: [0.8, 0.99]
+
+  d_optimizer:
+    _target_: torch.optim.AdamW
+    lr: 3e-4
+    betas: [0.8, 0.99]
+lr_scheduler:
+  g_lr_scheduler:
+    _target_: torch.optim.lr_scheduler.ExponentialLR
+    gamma: 0.999
+  d_lr_scheduler:
+    _target_: torch.optim.lr_scheduler.ExponentialLR
+    gamma: 0.999
 loss:
   generator:
-    _target_: src.losses.GeneratorLoss
+    _target_: src.loss.GeneratorLoss
   discriminator:
-    _target_: src.losses.DiscriminatorLoss
-text_encoder:
-  _target_: src.text_encoder.CTCTextEncoder
+    _target_: src.loss.DiscriminatorLoss
 trainer:
-  log_step: 50
-  n_epochs: 1000
-  epoch_len: 500
+  log_step: 100
+  n_epochs: 200
+  epoch_len: 800
   device_tensors: ["spectrogram", "audio"] # which tensors should be on device (ex. GPU)
   resume_from: null # null or path to the checkpoint dir with *.pth and config.yaml
   device: auto # device name or "auto"
@@ -41,4 +43,6 @@ trainer:
   save_dir: "saved"
   seed: 1
   amp: True
-  max_grad_norm: 10.0
+  max_grad_norm: 50.0
+  train_audio_examples: 3
+  val_examples_to_log: 3

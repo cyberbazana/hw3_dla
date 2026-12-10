@@ -2,7 +2,7 @@ train:
   _target_: src.datasets.LJSpeech
   data_dir: "dataset/LJSpeech-1.1"
   part: "train"
-  val_size: 300
+  val_size: 32
   target_sr: 22050
   max_audio_length: 1
   instance_transforms: ${transforms.instance_transforms.train}
@@ -11,7 +11,7 @@ val:
   _target_: src.datasets.LJSpeech
   data_dir: "dataset/LJSpeech-1.1"
   part: "val"
-  val_size: 300
+  val_size: 32
   target_sr: 22050
   max_audio_length: null
   instance_transforms: ${transforms.instance_transforms.inference}
