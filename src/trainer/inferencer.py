@@ -1,3 +1,7 @@
+import re
+from pathlib import Path
+
+import soundfile as sf
 import torch
 from tqdm.auto import tqdm
 
@@ -20,7 +24,6 @@ class Inferencer(BaseTrainer):
         config,
         device,
         dataloaders,
-        text_encoder,
         save_path,
         metrics=None,
         batch_transforms=None,
@@ -35,7 +38,6 @@ class Inferencer(BaseTrainer):
             device (str): device for tensors and model.
             dataloaders (dict[DataLoader]): dataloaders for different
                 sets of data.
-            text_encoder (CTCTextEncoder): text encoder.
             save_path (str): path to save model predictions and other
                 information.
             metrics (dict): dict with the definition of metrics for
@@ -61,7 +63,8 @@ class Inferencer(BaseTrainer):
         self.model = model
         self.batch_transforms = batch_transforms
 
-        self.text_encoder = text_encoder
+        self.t2m_model = None
+        self.mode = self.cfg_trainer.get("mode", "synthesize")
 
         # define dataloaders
         self.evaluation_dataloaders = {k: v for k, v in dataloaders.items()}
@@ -83,6 +86,34 @@ class Inferencer(BaseTrainer):
         if not skip_model_load:
             # init model
             self._from_pretrained(config.inferencer.get("from_pretrained"))
+        self.is_amp = self.cfg_trainer.get("is_amp", True)
+
+        if self.mode == "synthesize":
+            if self.t2m_model is None:
+                self.t2m_model = torch.hub.load(
+                    "NVIDIA/DeepLearningExamples:torchhub",
+                    "nvidia_tacotron2",
+                    model_math="fp16",
+                    pretrained=False,
+                    trust_repo=True,
+                )
+                checkpoint = torch.hub.load_state_dict_from_url(
+                    "https://api.ngc.nvidia.com/v2/models/nvidia/tacotron2_pyt_ckpt_amp/versions/19.09.0/files/nvidia_tacotron2pyt_fp16_20190427",
+                    map_location="cpu",
+                    weights_only=False,
+                )
+                state_dict = {
+                    key.replace("module.", ""): value
+                    for key, value in checkpoint["state_dict"].items()
+                }
+                self.t2m_model.load_state_dict(state_dict)
+            self.t2m_model.to(self.device).eval()
+            self.t2m_model.decoder.max_decoder_steps = 4000
+            self.utils = torch.hub.load(
+                "NVIDIA/DeepLearningExamples:torchhub",
+                "nvidia_tts_utils",
+                trust_repo=True,
+            )
 
     def run_inference(self):
         """
@@ -120,44 +151,47 @@ class Inferencer(BaseTrainer):
                 the dataloader (possibly transformed via batch transform)
                 and model outputs.
         """
-        # TODO change inference logic so it suits ASR assignment
-        # and task pipeline
-
         batch = self.move_batch_to_device(batch)
         batch = self.transform_batch(batch)  # transform batch on device -- faster
-
-        outputs = self.model(**batch)
-        batch.update(outputs)
-
-        if metrics is not None:
-            for met in self.metrics["inference"]:
-                metrics.update(met.name, met(**batch))
-
-        # Some saving logic. This is an example
-        # Use if you need to save predictions on disk
-
-        batch_size = batch["logits"].shape[0]
-        current_id = batch_idx * batch_size
-
-        for i in range(batch_size):
-            # clone because of
-            # https://github.com/pytorch/pytorch/issues/1995
-            logits = batch["logits"][i].clone()
-            label = batch["labels"][i].clone()
-            pred_label = logits.argmax(dim=-1)
-
-            output_id = current_id + i
-
-            output = {
-                "pred_label": pred_label,
-                "label": label,
-            }
-
+        preds = []
+        for i, text in enumerate(batch["text"]):
+            if self.mode == "resynthesize":
+                spectrogram = batch["spectrogram"][
+                    i : i + 1, :, : int(batch["spectrogram_length"][i])
+                ]
+                length = int(batch["audio_length"][i])
+            else:
+                spectrogram = self.text2mel(text)
+                length = None
+            with torch.autocast(
+                device_type=self.device.type, dtype=torch.float16, enabled=self.is_amp
+            ):
+                pred = self.model(spectrogram).float()
+            if length is not None:
+                pred = pred[..., :length]
+            if metrics is not None:
+                for met in self.metrics["inference"]:
+                    metrics.update(
+                        met.name, met(audio_pred=pred, audio_length=[pred.shape[-1]])
+                    )
             if self.save_path is not None:
-                # you can use safetensors or other lib here
-                torch.save(output, self.save_path / part / f"output_{output_id}.pth")
-
+                output_id = Path(batch["audio_path"][i]).stem
+                output_dir = (
+                    self.save_path if self.flat_output else self.save_path / part
+                )
+                sf.write(
+                    output_dir / f"{output_id}.wav",
+                    pred.reshape(-1).cpu().numpy(),
+                    22050,
+                )
+            preds.append(pred)
+        batch.update(audio_preds=preds)
         return batch
+
+    def text2mel(self, text):
+        seq, lens = self.utils.prepare_input_sequence([text], cpu_run=True)
+        mel, _, _ = self.t2m_model.infer(seq.to(self.device), lens.to(self.device))
+        return mel.float()
 
     def _inference_part(self, part, dataloader):
         """
@@ -172,8 +206,8 @@ class Inferencer(BaseTrainer):
 
         self.is_train = False
         self.model.eval()
-
-        self.evaluation_metrics.reset()
+        if self.evaluation_metrics is not None:
+            self.evaluation_metrics.reset()
 
         # create Save dir
         if self.save_path is not None:
@@ -192,4 +226,8 @@ class Inferencer(BaseTrainer):
                     metrics=self.evaluation_metrics,
                 )
 
-        return self.evaluation_metrics.result()
+        return (
+            self.evaluation_metrics.result()
+            if self.evaluation_metrics is not None
+            else {}
+        )

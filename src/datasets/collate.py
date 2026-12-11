@@ -3,6 +3,12 @@ from torch.nn.utils.rnn import pad_sequence
 
 
 def collate_fn(dataset_items: list[dict]):
+    if "audio" not in dataset_items[0]:
+        return {
+            "text": [item["text"] for item in dataset_items],
+            "name": [item["name"] for item in dataset_items],
+        }
+
     audio = pad_sequence(
         [item["audio"].squeeze(0) for item in dataset_items],
         batch_first=True,
