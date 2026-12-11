@@ -1,6 +1,6 @@
 # HW 3. TTS.
 
-HW3 on Text-to-Speech using HiFi-GAN and tacotron2 for generating mels. Visit [`wandb`](link) for a report.
+HW3 on Text-to-Speech using HiFi-GAN and tacotron2 for generating mels. Visit [`wandb`](https://forge.coreweave.com/wandb/cyberbazana-plata/hifi_gan/reports/TTS-HW3-Report--VmlldzoxODQzMzg0Mg?accessToken=rv66nre49u0usamam1j19diblilypgmgp7nc8g1ovikscv569tlquhhmhk7jbbwy) for a report.
 
 <p align="center">
   <a href="#installation">Installation</a> •
