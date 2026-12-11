@@ -1,4 +1,4 @@
-# HW 3. TTS.
+[dla (1).wav](https://github.com/user-attachments/files/36230529/dla.1.wav)# HW 3. TTS.
 
 HW3 on Text-to-Speech using HiFi-GAN and tacotron2 for generating mels. Visit [`wandb`](link) for a report.
 
@@ -11,6 +11,8 @@ HW3 on Text-to-Speech using HiFi-GAN and tacotron2 for generating mels. Visit [`
 </p>
 
 ## Installation
+
+Python 3.12.3 was used.
 
 0. (Optional) Create and activate new environment using [`conda`](https://conda.io/projects/conda/en/latest/user-guide/getting-started.html) or `venv` ([`+pyenv`](https://github.com/pyenv/pyenv)).
 
@@ -37,13 +39,13 @@ HW3 on Text-to-Speech using HiFi-GAN and tacotron2 for generating mels. Visit [`
    source project_env/bin/activate
    ```
 
-1. Install all required packages
+0. Install all required packages
 
    ```bash
    pip install -r requirements.txt
    ```
 
-2. Install `pre-commit`:
+1. Install `pre-commit`:
    ```bash
    pre-commit install
    ```
@@ -84,6 +86,43 @@ In each case, MOS is calculated.
 
 ## Results
 
+1) Lev Termen, better known as Leon Theremin was a Russian inventor, most famous for his invention of the theremin, one of the first electronic musical instruments and the first to be mass-produced. 
+
+2) Dmitri Shostakovich was a Soviet-era Russian composer and pianist who became internationally known after the premiere of his First Symphony in 1926 and thereafter was regarded as a major composer.
+
+3) Mihajlo Pupin was a founding member of National Advisory Committee for Aeronautics (NACA) on 3 March 1915, which later became NASA, and he participated in the founding of American Mathematical Society and American Physical Society.
+
+4) Deep Learning in Audio course at HSE University offers an exciting and challenging exploration of cutting-edge techniques in audio processing, from speech recognition to music analysis. With complex homeworks that push students to apply theory to real-world problems, it provides a hands-on, rigorous learning experience that is both demanding and rewarding.
+
+5) Leonard Bernstein was an American conductor, composer, pianist, music educator, author, and humanitarian. Considered to be one of the most important conductors of his time, he was the first American-born conductor to receive international acclaim.
+
+Firstly, results generated without ground-truth audio in the same order.
+
+[termen.wav](https://github.com/user-attachments/files/36230543/termen.wav)
+
+[shostakovich.wav](https://github.com/user-attachments/files/36230552/shostakovich.wav)
+
+[pupin.wav](https://github.com/user-attachments/files/36230561/pupin.wav)
+
+[dla.wav](https://github.com/user-attachments/files/36230564/dla.wav)
+
+[bernstein.wav](https://github.com/user-attachments/files/36230568/bernstein.wav)
+
+MOS: 3.6921. It is worth mentioning, that the quality heavily depends on the system. In colab, dla file gets worse, especially at the end. It is due to Tacotron2 architecture.
+
+Lastly, results generated with ground-truth audio in the same order:
+
+[termen.wav](https://github.com/user-attachments/files/36230880/termen.wav)
+
+[shostakovich.wav](https://github.com/user-attachments/files/36230906/shostakovich.wav)
+
+[pupin.wav](https://github.com/user-attachments/files/36230881/pupin.wav)
+
+[dla.wav](https://github.com/user-attachments/files/36230900/dla.wav)
+
+[bernstein.wav](https://github.com/user-attachments/files/36230922/bernstein.wav)
+
+MOS: 2.209. However, personally speaking, I find these recordings recognizable and quite clear.
 
 ## Credits
 
