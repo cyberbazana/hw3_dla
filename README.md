@@ -1,4 +1,4 @@
-[dla (1).wav](https://github.com/user-attachments/files/36230529/dla.1.wav)# HW 3. TTS.
+# HW 3. TTS.
 
 HW3 on Text-to-Speech using HiFi-GAN and tacotron2 for generating mels. Visit [`wandb`](link) for a report.
 
@@ -49,6 +49,12 @@ Python 3.12.3 was used.
    ```bash
    pre-commit install
    ```
+   
+2. Download weights.
+  ```bash
+!python -c "from huggingface_hub import hf_hub_download; hf_hub_download(repo_id='cyberbazana/hw3_dla', filename='model_best.pth', local_dir='./saved/hifiv2')"
+```
+3. Use %env TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD=1 to load weights for models (needed for the MOS metric).
 
 ## How To Use
 
@@ -59,6 +65,8 @@ python3 train.py -cn=baseline.yaml HYDRA_CONFIG_ARGUMENTS
 ```
 
 You can change model's params in `model.yaml` for training. 
+
+Inferece:
 
 For example, to get audio samples from texts without ground-truth audio:
 
@@ -82,7 +90,7 @@ If you want to get audio from your text without complicated operations:
 python3 synthesize.py "inferencer.text=\"Text\"" inferencer.from_pretrained=saved/hifiv2/model_best.pth
 ```
 
-In each case, MOS is calculated.
+In each case, MOS is calculated. Results are stored in `data/saved/generated/inference`.
 
 ## Results
 
