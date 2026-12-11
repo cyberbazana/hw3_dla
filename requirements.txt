@@ -16,3 +16,5 @@ wvmos @ git+https://github.com/AndreevP/wvmos.git
 black
 isort
 pre-commit
+
+inflect

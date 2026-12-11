@@ -10,7 +10,7 @@ inferencer:
   device: auto # device name or "auto"
   save_path: "generated" # any name here, can be a dataset name
   seed: 1
-  from_pretrained: "saved/model_best.pth" # path to the pretrained model
+  from_pretrained: "saved/hifiv2/model_best.pth" # path to the pretrained model
   mode: synthesize
   text: null
   is_amp: true

@@ -14,7 +14,7 @@ warnings.filterwarnings("ignore", category=UserWarning)
 os.environ["HYDRA_FULL_ERROR"] = "1"
 
 
-@hydra.main(version_base=None, config_path="src/configs", config_name="synthesize")
+@hydra.main(version_base=None, config_path="src/configs", config_name="inference")
 def main(config):
     """
     Main script for inference. Instantiates the model, metrics, and

@@ -4,7 +4,7 @@ from pathlib import Path
 import soundfile as sf
 import torch
 from tqdm.auto import tqdm
-
+from src.utils.init_utils import set_random_seed
 from src.metrics.tracker import MetricTracker
 from src.trainer.base_trainer import BaseTrainer
 
@@ -151,8 +151,9 @@ class Inferencer(BaseTrainer):
                 the dataloader (possibly transformed via batch transform)
                 and model outputs.
         """
-        batch = self.move_batch_to_device(batch)
-        batch = self.transform_batch(batch)  # transform batch on device -- faster
+        if self.mode == "resynthesize":
+            batch = self.move_batch_to_device(batch)
+            batch = self.transform_batch(batch)
         preds = []
         for i, text in enumerate(batch["text"]):
             if self.mode == "resynthesize":
@@ -161,10 +162,13 @@ class Inferencer(BaseTrainer):
                 ]
                 length = int(batch["audio_length"][i])
             else:
+                set_random_seed(self.cfg_trainer.seed)
                 spectrogram = self.text2mel(text)
                 length = None
             with torch.autocast(
-                device_type=self.device.type, dtype=torch.float16, enabled=self.is_amp
+                device_type=torch.device(self.device).type,
+                dtype=torch.float16,
+                enabled=self.is_amp,
             ):
                 pred = self.model(spectrogram).float()
             if length is not None:
@@ -175,10 +179,12 @@ class Inferencer(BaseTrainer):
                         met.name, met(audio_pred=pred, audio_length=[pred.shape[-1]])
                     )
             if self.save_path is not None:
-                output_id = Path(batch["audio_path"][i]).stem
-                output_dir = (
-                    self.save_path if self.flat_output else self.save_path / part
+                output_id = (
+                    batch["name"][i]
+                    if "name" in batch
+                    else Path(batch["audio_path"][i]).stem
                 )
+                output_dir = self.save_path / part
                 sf.write(
                     output_dir / f"{output_id}.wav",
                     pred.reshape(-1).cpu().numpy(),
